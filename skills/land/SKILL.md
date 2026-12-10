@@ -287,7 +287,11 @@ question.** One `PushNotification` `<slug>: landed <hash> — shipped <targets>`
 ship` / `— not shipped: exit <code>`), one line per landing when there were several; then
 `set_session_title` (claude-code-remote, on `get_session`'s own id) to the same line, so the
 session list reads the outcome without opening it; when those tools are absent, the notification
-alone. End the turn on that line of prose. *(supersedes the `Done` AskUserQuestion: 87 of them in
+alone. **A `MCP tool call requires approval` refusal of the rename is the expected outcome in a
+`bypassPermissions` session** — the claude-code-remote server gates that tool on an approval card
+a bypass session can never show, and no allow rule, hook or retry gets past it (only an `auto`-mode
+session renames). Treat it as "tool absent": say nothing about it, retry nothing, the notification
+is the marker. End the turn on that line of prose. *(supersedes the `Done` AskUserQuestion: 87 of them in
 the ten days to 2026-11-05, 97% answered with the first option, each holding a session open for the
 click — the title is the marker now, and the operator archives from the app.)* A reply that ends
 in prose after this marker is fine: the session is finished, not waiting. Inside a background
