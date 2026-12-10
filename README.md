@@ -40,9 +40,14 @@ operator confirms it is done.
 
 ## Requirements
 
-- macOS. The scripts target `/bin/bash` 3.2 and use BSD `stat`, `lsof` and `ps`.
-- `git`, `jq`, and the Claude Code CLI.
-- For `/transcribe`: Apple Silicon, `ffmpeg`, and `uv`.
+- macOS, or Windows with Git Bash (Git for Windows). The scripts target macOS `/bin/bash` 3.2: no
+  arrays under `set -u`, no `mapfile`, a `(` before every `case` pattern. They ask every process
+  question — a pid's start time, the caller's ancestors — through `scripts/proc.sh`: `ps -o` on
+  macOS; on Windows, where Git Bash's `ps`, `kill -0` and `/proc` see only Cygwin pids while Claude
+  Code's session registry holds Windows pids and creation FILETIMEs, one cached PowerShell snapshot
+  (`powershell.exe`, else `pwsh`).
+- `git`, `jq` (a native Windows `jq.exe` is fine: the scripts strip its CRLF), and the Claude Code CLI.
+- For `/transcribe`: macOS on Apple Silicon, `ffmpeg`, and `uv`.
 
 ## Install
 
@@ -171,7 +176,7 @@ another session (its landing, lease, unlanded branch or uncommitted paths), it r
 answers `CLEAR`, `WAIT`, `YIELD` or `FIX`. In a cycle the youngest session that can release what the
 other waits on — a lease, or uncommitted paths — yields; nobody asks the operator who should wait.
 The same helper queues dispatches for a run slot (`--resource run-slot`) once `max_parallel_runs`
-runs are working.
+runs are working. It and `land.sh` read process liveness through the plugin's `scripts/proc.sh`.
 
 ### 4. Try it
 

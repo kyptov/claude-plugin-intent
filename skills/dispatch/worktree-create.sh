@@ -34,16 +34,21 @@ set -uo pipefail
 exec 3>&1 1>&2
 
 in=$(cat)
-name=$(printf '%s' "$in" | jq -r '.name // empty' 2>/dev/null)
-cwd=$(printf '%s' "$in" | jq -r '.cwd // empty' 2>/dev/null)
+# `tr -d '\r'`: a native Windows jq.exe (Git Bash) ends its lines with CRLF.
+name=$(printf '%s' "$in" | jq -r '.name // empty' 2>/dev/null | tr -d '\r')
+cwd=$(printf '%s' "$in" | jq -r '.cwd // empty' 2>/dev/null | tr -d '\r')
 # The session that ran the Agent call — the cockpit that will land this branch. A subagent's hook
 # payload carries its parent's session_id.
-sid=$(printf '%s' "$in" | jq -r '.session_id // empty' 2>/dev/null)
+sid=$(printf '%s' "$in" | jq -r '.session_id // empty' 2>/dev/null | tr -d '\r')
 [ -n "$name" ] || { echo "WorktreeCreate: no name on stdin"; exit 64; }
 case "$name" in
   (.*|*[!A-Za-z0-9._-]*) echo "WorktreeCreate: refusing worktree name '$name'"; exit 64 ;;
 esac
 [ -n "$cwd" ] || cwd=$PWD
+
+# The path printed to Claude Code: under Git Bash, `pwd` says /d/proj, which Windows reads as
+# \d\proj on the current drive — print the mixed form (D:/proj) there.
+print_wt() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1" >&3; else echo "$1" >&3; fi; }
 
 # Main checkout from the COMMON git dir, so a session sitting in a worktree gets the same answer.
 common=$(git -C "$cwd" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) \
@@ -59,7 +64,7 @@ if [ ! -f "$repo/.claude/workflow.md" ]; then
   grep -qsxF '.claude/worktrees/' "$common/info/exclude" \
     || { mkdir -p "$common/info" && echo '.claude/worktrees/' >> "$common/info/exclude"; }
   git -C "$repo" worktree add -q "$wt" -b "$branch" "$(git -C "$cwd" rev-parse HEAD)" || exit 68
-  echo "$wt" >&3
+  print_wt "$wt"
   exit 0
 fi
 
@@ -118,5 +123,5 @@ else
   fi
 fi
 
-echo "$wt" >&3
+print_wt "$wt"
 exit 0

@@ -139,7 +139,9 @@ FINALLY prove it works, and show me the output — do not just tell me it is wri
   temp `GIT_INDEX_FILE` — so the working tree is never touched.
 - the crossed blocks, with two fixture sessions: start two `sleep 600` processes and write a
   registry file for each into a temp dir, `{"pid":…,"sessionId":"older"|"younger","startedAt":
-  1000|2000,"procStart":"<TZ=UTC ps -o lstart= -p pid, trimmed>"}`, then run with
+  1000|2000,"procStart":…}`. Take both values from the plugin's scripts/proc.sh (next to skills/ in
+  the plugin; it handles macOS and Windows Git Bash alike): pid = `proc.sh native $!`, procStart =
+  `TZ=UTC proc.sh started <that pid>`. Then run with
   WAITFOR_SESSIONS_DIR=<that dir>. Give "younger" a fresh lease and "older" the overlapping fixture
   branch (`git config branch.<b>.workflowSession older`). `--self older` -> 11 + VERDICT WAIT;
   `--self younger` -> 12 + VERDICT YIELD, and the lease file is gone; `--self older` again -> past

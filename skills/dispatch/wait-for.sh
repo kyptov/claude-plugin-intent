@@ -37,7 +37,7 @@
 #              cockpit is gone, uncommitted paths nobody live owns or that are our own, a session we
 #              cannot resolve. The caller acts per its own exit code.
 #   TIMEOUT 33 (`wait` only) --max-wait ran out; the record is gone. Report it, plainly.
-#   64 usage · 65 not a git repo
+#   64 usage · 65 not a git repo · 70 the plugin's scripts/proc.sh is missing
 #
 # Who holds what — every holder is a session id, the one Claude Code's registry and hook payloads use:
 #   land-lock       `session_id=` in <lock>/owner (land.sh writes it). A landing never holds and waits
@@ -58,7 +58,8 @@
 #                   a run-slot edge never closes a cycle.
 #
 # Liveness is pid + start time, never pid alone (a pid is reused): the registry file
-# $CLAUDE_CONFIG_DIR/sessions/<pid>.json carries `sessionId`, `procStart` (ps lstart IN UTC) and
+# $CLAUDE_CONFIG_DIR/sessions/<pid>.json carries `sessionId`, `procStart` (ps lstart IN UTC; on
+# Windows the creation FILETIME — scripts/proc.sh reads either) and
 # `startedAt` (epoch ms — the session's age). A record is junk, and is deleted on sight, when its
 # session is not alive or its `updated=` is over 3 minutes old (a live `wait` refreshes it every tick,
 # so a stale one belongs to a session that stopped waiting without saying so).
@@ -71,8 +72,15 @@
 # Both sides compute the same victim from the same records, so they agree without talking.
 #
 # Written for macOS /bin/bash 3.2: no arrays under `set -u`, no mapfile; every `case` pattern carries a
-# leading `(` because bash 3.2 mis-parses a bare `)` in a case nested inside `$( … )`.
+# leading `(` because bash 3.2 mis-parses a bare `)` in a case nested inside `$( … )`. Also runs under
+# Git Bash on Windows: every process question goes through the plugin's scripts/proc.sh, where the
+# registry's pids are Windows pids and procStart is the process's creation FILETIME. Every jq read
+# ends in `tr -d '\r'`: a native Windows jq.exe ends its lines with CRLF.
 set -uo pipefail
+
+# Before any cd: $0 may be relative to the caller's directory.
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/../../scripts/proc.sh" || { echo "wait-for.sh: the plugin's scripts/proc.sh is missing" >&2; exit 70; }
 
 usage() { echo "usage: wait-for.sh check|wait|clear|list --resource <land-lock|lease|branch <name>|dirty-checkout|run-slot> [--self <sid>] [--lease <path>] [--lease-idle <min>] [--lock <dir>] [--trunk <branch>] [--max-wait <min>] [--max-runs <n>] [--prefix <p>]" >&2; exit 64; }
 
@@ -107,8 +115,6 @@ esac
 # the main checkout, which is the parent of the COMMON git dir.
 common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || { echo "not a git repo" >&2; exit 65; }
 repo=$(dirname "$common")
-# Before the cd below: $0 may be relative to the caller's directory.
-here=$(cd "$(dirname "$0")" && pwd)
 cd "$repo" || exit 65
 [ -n "$trunk" ] || trunk=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##')
 [ -n "$trunk" ] || trunk=main
@@ -128,10 +134,9 @@ now() { date +%s; }
 session_live() {
   [ -n "$1" ] && [ -d "$sessions" ] || return 1
   jq -r --arg s "$1" 'select(.sessionId == $s) | [.pid, .procStart, .startedAt, (.name // "")] | @tsv' \
-    "$sessions"/*.json 2>/dev/null \
+    "$sessions"/*.json 2>/dev/null | tr -d '\r' \
   | while IFS="$tab" read -r pid ps0 born name; do
-      [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || continue
-      [ "$(LC_ALL=C TZ=UTC ps -o lstart= -p "$pid" 2>/dev/null | sed 's/^ *//;s/ *$//')" = "$ps0" ] || continue
+      TZ=UTC proc_alive "$pid" "$ps0" || continue
       printf '%s\t%s\t%s\n' "$born" "$name" "$pid"
       break
     done | grep .   # the loop is a subshell: an empty output is how "not alive" reaches the caller
@@ -143,12 +148,11 @@ if [ -z "$self" ]; then
   # CLAUDE_PID names the session's own process in its Bash tool; failing that, walk up to the first
   # ancestor with a registry entry (a script run from a hook or a nested shell).
   if [ -n "${CLAUDE_PID:-}" ] && [ -f "$sessions/$CLAUDE_PID.json" ]; then
-    self=$(jq -r '.sessionId // empty' "$sessions/$CLAUDE_PID.json" 2>/dev/null)
+    self=$(jq -r '.sessionId // empty' "$sessions/$CLAUDE_PID.json" 2>/dev/null | tr -d '\r')
   else
-    p=$$; n=0
-    while [ -z "$self" ] && [ "$n" -lt 12 ] && [ "${p:-1}" -gt 1 ]; do
-      [ -f "$sessions/$p.json" ] && self=$(jq -r '.sessionId // empty' "$sessions/$p.json" 2>/dev/null)
-      p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' '); n=$((n + 1))
+    for p in $(proc_ancestors 12); do
+      [ -f "$sessions/$p.json" ] && self=$(jq -r '.sessionId // empty' "$sessions/$p.json" 2>/dev/null | tr -d '\r')
+      [ -z "$self" ] || break
     done
   fi
 fi
@@ -243,7 +247,7 @@ resolve() {
       # land.sh's own rule, in its own terms (it writes `started` from a local-time lstart): a lock
       # whose process is gone is taken over by the next landing, so it blocks nobody.
       if [ -n "$l_pid" ]; then
-        kill -0 "$l_pid" 2>/dev/null && [ "$(LC_ALL=C ps -o lstart= -p "$l_pid" 2>/dev/null | sed 's/^ *//;s/ *$//')" = "$l_start" ] || return 1
+        proc_alive "$l_pid" "$l_start" || return 1
       fi
       sid=$(field session_id "$lock/owner")
       echo "${sid:-pid:${l_pid:-?}}" ;;

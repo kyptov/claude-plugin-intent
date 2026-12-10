@@ -18,7 +18,7 @@
 # Written for macOS /bin/bash 3.2: no arrays under `set -u`, no mapfile.
 set -uo pipefail
 
-wt=$(jq -r '.worktree_path // empty' 2>/dev/null)
+wt=$(jq -r '.worktree_path // empty' 2>/dev/null | tr -d '\r')   # CRLF from a Windows jq.exe
 [ -n "$wt" ] || { echo "WorktreeRemove: no worktree_path on stdin" >&2; exit 64; }
 [ -d "$wt" ] || exit 0
 

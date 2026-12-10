@@ -26,14 +26,16 @@
 #   25 local <trunk> and origin/<trunk> diverged — needs a human, retrying cannot fix it
 #   26 uncommitted paths in the main checkout refused the fast-forward (branch rebased + green, kept)
 #   10 a LIVE landing still held the lock after --lock-wait minutes   1x argument / repo errors
+#   70 the plugin's scripts/proc.sh is missing (a partial copy of the plugin)
 #
 # THE LOCK WAITS INSTEAD OF BOUNCING. Two landings that overlap are the normal case in a wave, not
 # an error — the second one belongs in a queue, not back in the model's lap, because every bounce
 # costs a cockpit turn and the operator's attention. So:
 #   - the lock is a DIRECTORY, taken with `mkdir` (atomic; macOS has no flock(1)).
 #   - it records pid + that process's start time + branch + the cockpit that owns it (name and
-#     session id). Liveness is
-#     `kill -0 <pid>` AND the same start time, because a PID alone is reused.
+#     session id). Liveness is the pid running AND the same start time, because a PID alone is
+#     reused (scripts/proc.sh: `ps -o lstart` on macOS, the Windows pid's creation FILETIME under
+#     Git Bash).
 #   - a holder that is alive → poll every 30s until it releases, up to --lock-wait minutes (default
 #     $LAND_LOCK_WAIT_MINUTES, else 30: a healthy landing holds it 10–20 minutes; a project whose
 #     suite is slow says so in its declaration — a 15-minute suite needs about 50). It prints the
@@ -57,8 +59,12 @@
 # a wrapped --gates string leaves the teardown unwrapped and leaks the worktree database.
 # The lock is released on EVERY exit path except 10 (it is not ours to release).
 #
-# Written for macOS /bin/bash 3.2: no arrays under `set -u`, no mapfile.
+# Written for macOS /bin/bash 3.2: no arrays under `set -u`, no mapfile. Also runs under Git Bash on
+# Windows: every process question goes through the plugin's scripts/proc.sh.
 set -uo pipefail
+
+# Before any cd: $0 may be relative to the caller's directory.
+. "$(cd "$(dirname "$0")/../.." && pwd)/scripts/proc.sh" || { echo "land.sh: the plugin's scripts/proc.sh is missing" >&2; exit 70; }
 
 wt=""; msgfile=""; gates=""; extra=""; teardown=""; refresh=""; trunk=""; attempts=3
 lock_wait=${LAND_LOCK_WAIT_MINUTES:-30}
@@ -103,21 +109,20 @@ trap release EXIT
 # liveness, which is pid + start time below. Walk up to the `claude` ancestor and read that pid's
 # entry in Claude Code's session registry. Best-effort: an unresolvable session is not an error.
 owner_session() {   # <jq field>
-  p=$$ ; n=0
-  while [ "$n" -lt 8 ] && [ "${p:-1}" -gt 1 ]; do
+  for p in $(proc_ancestors 12); do
     f="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/sessions/$p.json"
-    if [ -f "$f" ]; then jq -r ".$1 // empty" "$f" 2>/dev/null; return; fi
-    p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ') ; n=$((n + 1))
+    if [ -f "$f" ]; then jq -r ".$1 // empty" "$f" 2>/dev/null | tr -d '\r'; return; fi   # CRLF from a Windows jq.exe
   done
 }
-# A pid is reused; a pid whose process started at the recorded moment is not.
-pid_started() { LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//;s/ *$//'; }   # C locale: the lock owner and its reader may run under different LANGs
-alive() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null && [ "$(pid_started "$1")" = "$2" ]; }
+# A pid is reused; a pid whose process started at the recorded moment is not. The lock records this
+# script's pid in the OS's pid space (a Windows pid under Git Bash, where $$ is a Cygwin one).
+self_pid=$(proc_native $$)
+alive() { proc_alive "$1" "$2"; }
 
 lock_started=$(date +%s); reported=""; ownerless_since=""
 while :; do
   if mkdir "$lock" 2>/dev/null; then
-    { echo "pid=$$"; echo "started=$(pid_started $$)"; echo "branch=$branch"
+    { echo "pid=$self_pid"; echo "started=$(proc_started "$self_pid")"; echo "branch=$branch"
       echo "session=$(owner_session name)"; echo "session_id=$(owner_session sessionId)"; echo "since=$(date -u +%FT%TZ)"; } > "$lock/owner"
     held_lock=1
     [ -z "$reported" ] || echo "==> lock acquired after $(( ($(date +%s) - lock_started) / 60 ))m"
