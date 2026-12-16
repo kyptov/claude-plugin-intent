@@ -15,8 +15,8 @@ what is half-built — is this skill's job, read from git and the project's ledg
 ## 0. Read the declaration
 
 Read **`.claude/workflow.md`**. Its **Goals** section names the goals file and the local state file;
-its canon-doc list names the roadmap; its debt destinations name the pool, the intake directory and
-the operator queue; it names the plans directory, the kept plans and the branch namespace. If it has
+its canon-doc list names the roadmap; its debt destinations name the pool, the operator queue and
+their intake directories (the queue is the file **plus** its intake files); it names the plans directory, the kept plans and the branch namespace. If it has
 no Goals section, say so and stop — guessing a path files goals where nothing reads them.
 
 ## 1. Capture mode — the operator states a goal
@@ -45,7 +45,11 @@ Read subjects, and bodies where a subject is ambiguous. This window is the only 
 
 ## 3. Goals — update, and close only on a yes
 
-For each goal in the goals file:
+**First fold in the goals intake**, when the declaration names one: each file holds a landed plan's goal
+title and its new `Status:`. Apply them oldest landing first (`git log` order), and `git rm` each file in
+the commit below. A title no goal carries any more was closed: drop it.
+
+Then, for each goal in the goals file:
 
 - **Rewrite its `Status:` line** from the window's commits plus what the tree shows now: what exists,
   what is still open. Present tense, one line, replace the old one — never append a progress log
@@ -55,7 +59,8 @@ For each goal in the goals file:
   Delete the confirmed ones; leave the rest with their rewritten status. Never delete a goal
   without that yes — a goal is the operator's own words and closing it wrongly loses it silently.
 
-A goal no commit touched keeps its status unchanged. Commit the goals file (alone) if anything moved.
+A goal no commit touched keeps its status unchanged. Commit the goals file (with the
+folded intake files, nothing else) if anything moved.
 
 ## 4. Gather the candidates
 
@@ -66,7 +71,7 @@ Read only what ranking needs — never a whole multi-thousand-line ledger in the
    kept list and have no branch yet (saved, never dispatched). Unfinished work outranks new work.
 2. **Goals** — from the file you just updated, with any blocker its status names.
 3. **The roadmap's next step** — the explicit "Next: X → Y" line in the roadmap doc, read fresh.
-4. **Operator queue** — the items that block a candidate above or must happen before the next
+4. **Operator queue** — the file plus its intake directory: the items that block a candidate above or must happen before the next
    deploy. Count the rest; do not list them.
 5. **Debt pool** — delegate: one read-only subagent on a cheap model reads the pool plus the intake
    directory and returns the two `[READY]` items that most serve the next roadmap step or an open

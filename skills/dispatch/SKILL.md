@@ -62,60 +62,46 @@ dispatching, end your turn.
 outlive the session that made them, so a finished feature can be stranded there. That is a cadence,
 not a long-lived owner; `/debt-review` covers it.
 
-## 1. Guard first — the project's dispatch preflight, not five commands you interpret
+## 1. Is this plan ready? — the project's dispatch preflight
 
-Never dispatch into a dirty situation. The declaration's **Scripted mechanics** section names the
-project's dispatch preflight; run it per plan and route on its exit code:
+**Runs are independent of each other.** Each works in its own worktree, on its own branch, with its
+own resources, so several cockpits dispatch at the same time and none waits for another. Work meets in
+exactly one place — the landing — and `land.sh` serialises that with a lock. What can stop a dispatch
+is therefore only the plan itself, and (§1c) the account's capacity.
+
+The declaration's **Scripted mechanics** section names the project's dispatch preflight; run it per
+plan and route on its exit code:
 
 ```sh
-.claude/scripts/dispatch/preflight.sh <plan-path> --waitfor "${CLAUDE_PLUGIN_ROOT}/skills/dispatch/wait-for.sh"
+.claude/scripts/dispatch/preflight.sh <plan-path>
 ```
 
 | | |
 |---|---|
 | `0` | clear to dispatch |
-| `10` | `land.lock` held — a landing is in flight (a *live* one: the project's preflight ignores a lock whose process is gone) |
-| `11` | main-checkout lease held and fresh (its own lease excluded) |
-| `12` | an unlanded branch **overlaps this plan's files** — `/land` it first |
-| `13` | main checkout dirty |
+| `13` | the plan is not committed on the trunk, so a worktree would not contain it — commit that one file (`/intent` §6's command, pathspec included) and re-run |
 | `20` | `## Handoff` missing or a template placeholder — §2 |
 
 **If the declaration names no dispatch preflight, or the script is missing: stop and say so**, and
 point the operator at **`${CLAUDE_PLUGIN_ROOT}/skills/dispatch/BOOTSTRAP.md`** — a paste-ready prompt that builds this
-script against the project's own declaration. Same rule as `/deliver` §0c: the checks are
-project-shaped (the trunk, the plan template's `- Files:` lines, which lock files exist), so they live
-in a script, never re-derived from prose.
+script against the project's own declaration. Same rule as `/deliver` §0c: where plans live and what
+their `## Handoff` may say are the project's facts, so they live in a script, never re-derived from prose.
 
-Two of those codes carry judgement worth knowing:
+### 1a. What another session is doing never holds a dispatch
 
-- **`11` blocks ad-hoc SOURCE edits in the main checkout, not dispatching.** The project's guard hook
-  denies the write anyway, so ignoring it only burns a run. Staleness (idle past the declaration's
-  threshold) and a holder that is no longer a live session are both settled by the scripts, never
-  by eye.
-- **`12` is a file-set intersection, not a feeling.** The script intersects the paths the plan names
-  with each unlanded branch's diff. A non-overlapping unlanded branch is reported and does **not** block — but `/land` it the same day.
+Not its edit lease on the main checkout, not its landing in flight, not its uncommitted files, not its
+unlanded branch — even one that touches the files this plan names. The preflight prints the last two
+as `NOTE` lines. **A `NOTE` is information: never wait on one, never ask the operator about one, never
+message the other session about one.** Two runs over the same files both run; whichever lands second
+rebases, re-runs the gates, and resolves a real conflict there (`/land` §6b).
 
-### 1a. Blocked by another session — route on the `VERDICT` line
+Two plans are ordered only when the operator or the plan says so: an `after: <slug>` header (§1b).
 
-Exits 10–13 are blocks another session can hold: a landing in flight, its lease, its unlanded
-branch, its uncommitted paths. Two cockpits can each hold what the other waits for, and the operator
-— the only one either would ask — cannot see that cycle. So the preflight prints a verdict from the
-plugin's `wait-for.sh`, which records who waits on whom (`.claude/waits/`) and breaks a cycle by
-making one session yield. **Never ask the operator to make this session wait on another session;
-the script decides.**
-
-| Verdict | What you do |
-|---|---|
-| `CLEAR` | nothing another session holds is in the way; with exit 0, dispatch |
-| `WAIT` | run the `WAIT-CMD` line verbatim with `Bash` `run_in_background: true`, `timeout: 7200000`, and end your turn. Its completion is the wake-up: it ends `CLEAR` → re-run the preflight; `YIELD` → as below; `TIMEOUT` → report the holder and the wait, plainly, notify (§4), and stop |
-| `YIELD` | this plan does not start. Report `yielded to <session> to break a wait cycle` and what the script released (your lease) or listed (uncommitted paths for the operator to commit or stash), in one line, and notify (§4). Do not re-dispatch it this turn |
-| `FIX` | no live session holds the block, so waiting cannot clear it: `12` → the branch's cockpit is gone, so §5's seams table (*cockpit ended first*) applies; `13` → report the paths for the operator to commit or stash; anything else → report the block. Notify (§4) |
-
-A block with **no `VERDICT` line** means the project's preflight predates this contract: stop, say
-so, notify (§4), and point at `${CLAUDE_PLUGIN_ROOT}/skills/dispatch/BOOTSTRAP.md` to regenerate it.
-
-None of these is a question. A report that a plan yielded, or that its paths need committing, is a
-statement; the operator acts on it when they choose.
+**A preflight that exits `10`, `11` or `12`, or prints a `VERDICT` line, predates this contract.** Those
+codes are another session's lock, lease or branch: not a block. `13` from such a script means *any*
+uncommitted path: a block only when the plan file is among them. Check by hand the two things that
+remain — the plan is committed on the trunk, its `## Handoff` is a real answer — dispatch, and say once
+in the report that `BOOTSTRAP.md` regenerates the script.
 
 ### 1b. The branch name
 
@@ -136,8 +122,8 @@ dispatch it from §5 in the turn that lands `<after-slug>`.
 ### 1c. A run slot — at most `max_parallel_runs` runs at once
 
 The account's session limit is shared by every cockpit and every run; past it, all of them freeze.
-So the last check before a launch, per plan, after the preflight is clear, is a run slot — the
-declaration's `max_parallel_runs`, default 5:
+So the last check before a launch, per plan, is a run slot — the one wait between cockpits, and it is
+for capacity, not for each other's work. The limit is the declaration's `max_parallel_runs`, default 5:
 
 ```sh
 "${CLAUDE_PLUGIN_ROOT}"/skills/dispatch/wait-for.sh check --resource run-slot --max-runs <max_parallel_runs> \
@@ -147,9 +133,10 @@ declaration's `max_parallel_runs`, default 5:
 It counts the live runs of every cockpit in this repo (a worktree on `<prefix>/*` whose cockpit is
 alive and whose run has written no verdict yet) and the cockpits queued ahead of this one. `CLEAR`
 claims the slot: launch (§3). `WAIT` carries `position=` and `running=`: this plan does not launch.
-Print `<slug>: queued — position <n>, <running> running`, notify (§4), run its `WAIT-CMD` exactly as
-§1a's `WAIT` row says, and end your turn; on `CLEAR`, re-run the preflight and launch; on `TIMEOUT`,
-report and notify. A wave claims one slot per plan: check each in turn, launch the ones that got
+Print `<slug>: queued — position <n>, <running> running`, notify (§4), run its `WAIT-CMD` line
+verbatim with `Bash` `run_in_background: true`, `timeout: 7200000`, and end your turn: its completion
+is the wake-up. On `CLEAR`, re-run the preflight and launch; on `TIMEOUT`, report and notify. `FIX`
+means this session is not in Claude Code's registry, so it cannot queue: report it and notify. A wave claims one slot per plan: check each in turn, launch the ones that got
 `CLEAR`, queue the rest behind one wait.
 
 ## 2. Read `## Handoff` from the plan — it is already decided
@@ -210,8 +197,8 @@ family alias (`opus`, `sonnet`, …) and resolves to its latest model. The run's
 
 Dispatch 2-4 runs **in one wave** — several `Agent` calls in one message — not trickled. Parallelism
 is decided here, by which plans go in a wave; a run implements its own slices in order. **There is no
-deferred path** — every dispatch starts now, or queues for a run slot (§1c), or waits on another
-session (§1a); nothing else delays it. "Tonight" is not an option to offer; if the operator wants
+deferred path** — every dispatch starts now, or queues for a run slot (§1c), or follows the plan its
+`after:` line names (§1b); nothing else delays it. "Tonight" is not an option to offer; if the operator wants
 work to start later, they say so and nothing in this skill runs.
 
 Once the `Agent` calls have returned, release the slot claims — each run's worktree now counts
@@ -237,7 +224,7 @@ words, not in tool output:
 
 `git worktree list` and `git branch --list '<prefix>/*' --no-merged <trunk>` show what the repo
 holds beyond your own runs; `"${CLAUDE_PLUGIN_ROOT}"/skills/dispatch/wait-for.sh list` shows which
-sessions are waiting on which.
+sessions are queued for a run slot.
 
 ### Notify at every terminal event — and only then
 
@@ -249,8 +236,8 @@ line in the reply at each of these, one line each:
 | a run's final report arrives green, `Handoff` is `dispatch` | `<slug>: green — ready to /land` |
 | a run's final report arrives `RED` or `not-run`, or with no verdict | `<slug>: RED — <failing gate or stop reason> — needs you` |
 | `/land` finishes | `/land` §5b sends it: `<slug>: landed <short hash>` or `<slug>: not landed — exit <code> — <what it needs>` |
-| a wait ends `TIMEOUT` | `<slug>: wait timed out — <resource> held by <holder> — needs you` |
-| a block this cockpit cannot clear (`YIELD`, `FIX`, no `VERDICT`, preflight `20`) | `<slug>: BLOCKED — <reason> — needs you` |
+| a run-slot wait ends `TIMEOUT` | `<slug>: wait timed out — no run slot, <running> running — needs you` |
+| a block this cockpit cannot clear (preflight `20`, a missing preflight, `FIX`) | `<slug>: BLOCKED — <reason> — needs you` |
 | a plan queued for a run slot (§1c) | `<slug>: queued — position <n>, <running> running` |
 
 A green report with `Handoff: ship` or `both` gets no line of its own: the landing follows in the

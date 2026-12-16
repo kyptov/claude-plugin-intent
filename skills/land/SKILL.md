@@ -71,8 +71,13 @@ belongs in:
 ```
 
 The file name is this plan's slug, so no other landing can ever write it, and `/debt-review` folds it
-into the pool later. The operator queue is unaffected — it is still edited in place, because a human
-action has to be visible before the next deploy, not at the next review.
+into the pool later.
+
+**The operator queue works the same way when the declaration names an operator-queue intake
+directory**: this plan's human-only items go into one new file, `<queue intake dir>/<slug>.md`, under
+the queue's own section headings, and the queue file itself is not touched. Every reader of the queue
+reads both, so an item is visible before the next deploy without any folding. With no such directory,
+edit the queue in place.
 
 Each filed item gets: the date, one sentence of what and why it matters, and `*(swept from the
 retired <slug> plan)*` so a reader can find the commit. **Verify before you file** — an item deferred
@@ -88,8 +93,10 @@ deletes those from the pool when it folds the file in. With no intake directory,
 commit body instead; `/land` still never deletes a pool line itself.
 
 **Update the goal the plan serves.** If the plan names a goal from the declaration's goals file,
-rewrite that goal's `Status:` line to what is true once this lands (present tense, one line). Never
-delete the goal — only the operator closes a goal, through `/next`.
+state what is true once this lands (present tense, one line): into `<goals intake dir>/<slug>.md` when
+the declaration names a goals intake — the goal's bold title verbatim, then its new `Status:` line;
+`/next` folds it in — otherwise by rewriting the goal's `Status:` line in place. Never delete the goal —
+only the operator closes a goal, through `/next`.
 
 Then `git rm` the plan file, unless `.claude/workflow.md` names it as deliberately kept.
 
@@ -98,9 +105,9 @@ Then `git rm` the plan file, unless `.claude/workflow.md` names it as deliberate
 becomes a dead link the moment the plan is gone. Repoint each hit at the landing commit hash or the
 canon doc, in this same commit.
 
-Two runs landing at once both append to any ledger edited in place (the operator queue always, the
-pool when there is no intake directory), so a conflict there is expected and always resolves the
-same way: **take both sides.** Never drop the other run's items to make a rebase clean.
+Two runs landing at once both edit any ledger that has no intake directory, so a conflict there is
+expected and always resolves the same way: **take both sides.** Say once in the report that an
+intake directory would end it. Never drop the other run's items to make a rebase clean.
 
 ## 3. Write the squash message
 
@@ -182,8 +189,9 @@ records the wait and checks whether that session is in turn waiting on this one:
 ```
 
 **Never ask the operator to make this landing wait on another session; the script decides.** Route
-on its `VERDICT` line exactly as `/dispatch` §1a does: `WAIT` → run its `WAIT-CMD` detached and end
-the turn, re-running `land.sh` when it ends `CLEAR`; `YIELD` → report `yielded to <session> to break
+on its `VERDICT` line: `CLEAR` → re-run `land.sh`; `WAIT` → run its `WAIT-CMD` line verbatim with
+`Bash` `run_in_background: true`, `timeout: 7200000`, end the turn, and re-run `land.sh` when it ends
+`CLEAR` (`TIMEOUT` → report the holder and the wait, and notify); `YIELD` → report `yielded to <session> to break
 a wait cycle` with the paths it lists, and leave the branch for the next `/land`; `FIX` → the paths
 are this session's own or nobody's: report them for the operator to commit or stash. None of these
 is a question, and none touches the branch: it stays rebased and green.
@@ -239,11 +247,11 @@ refused fast-forward:
 Never `git push --force`, never delete an unmerged branch, never leave a branch unmentioned. A branch
 that cannot land must be **loud**, because the alternative is a finished feature nobody knows exists.
 
-## 7. After a landing, the next dispatch guards itself
+## 7. A landing is the only place runs meet
 
-Nothing to do here by hand: `/dispatch` §1 runs the project's dispatch preflight per plan, which
-lists every unlanded branch and **blocks only when one overlaps the next plan's files** (its exit
-12).
+Dispatches never wait for a landing or for an unlanded branch (`/dispatch` §1a), so two runs over the
+same files meet here: the second one rebases onto the first and re-runs the gates (§4), and a real
+conflict is §6b's to resolve. Nothing to do by hand.
 
 What is worth doing after a green land is confirming what the landing removes — the worktree is gone
 from `git worktree list` and the branch from `git branch` (§5, exit 0). A branch that survives its own

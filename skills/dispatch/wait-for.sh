@@ -1,9 +1,11 @@
 #!/bin/bash
-# Wait-for records and the cycle check: a session blocked by ANOTHER session (a landing in flight,
-# that session's main-checkout lease, its unlanded branch, its uncommitted paths) gets a verdict
-# from this script, never a question to the operator. The operator is the one participant with no
-# global view, so asking them "wait for the other session?" from both sides is how two cockpits
-# deadlocked: each waited on the other and the operator agreed both times.
+# Wait-for records and the cycle check: a session that has to wait gets a verdict from this script,
+# never a question to the operator. Two callers: /dispatch §1c queues for a run slot, /land §5a waits out
+# uncommitted paths that refused its fast-forward. A DISPATCH NEVER WAITS ON ANOTHER SESSION'S WORK —
+# the land-lock, lease and branch resources answer a project hook or script that asks about them, and no
+# skill holds a run on them. The operator is the one participant with no global view, so asking them
+# "wait for the other session?" from both sides is how two cockpits deadlocked: each waited on the
+# other and the operator agreed both times.
 #
 #   wait-for.sh check --resource <r> [flags]   one verdict; on WAIT, writes this session's record
 #   wait-for.sh wait  --resource <r> [flags]   the same check every 15s until it is not WAIT; run it

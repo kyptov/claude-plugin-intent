@@ -248,7 +248,7 @@ git add -- <plan-path> && git commit -m "<the project's commit style>: plan <wha
 ```
 
 A worktree branches from the trunk, so an uncommitted plan is not in the run's checkout at all, and
-the dispatch preflight blocks on the dirty main checkout (`13`). The pathspec on both commands is the
+the dispatch preflight stops on it (`13`). The pathspec on both commands is the
 point: other cockpits share this checkout and may have their own files open, and `git add -A` or a
 bare `git commit` would sweep those into your commit. Do not push; `/land` pushes the trunk. If the plan is edited again before
 dispatch (a free-text override folded in), commit it again.

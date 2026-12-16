@@ -104,7 +104,9 @@ Then act on each verdict:
 
 ## 4. Audit the operator queue too
 
-Same pass, different question: has the operator done it already? A backfill, a migration, an
+Same pass over the queue file **and its intake directory**, when the declaration names one (delete an
+item where it stands, and an intake file with its last item). Different question: has the operator done
+it already? A backfill, a migration, an
 on-device check — most leave a trace. Use the project's **read-only** diagnostic (workflow.md names
 it) and never a write command. Delete what is demonstrably done, with the evidence in the report.
 

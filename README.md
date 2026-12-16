@@ -133,9 +133,11 @@ It names, in whatever headings suit you:
   against.
 - **Debt destinations** — the debt pool, the operator queue (work only a human can do), the branch
   triage file (branches that could not land), and any plan files that are kept rather than deleted.
-  Optionally a debt **intake** directory: `/land` then writes each plan's leftovers to
-  `<dir>/<slug>.md` instead of editing the pool, and `/debt-review` folds them in — worth declaring
-  once parallel landings start conflicting on the pool file.
+  Optionally an **intake** directory for each ledger a landing writes — the debt pool, the operator
+  queue, the goals file: `/land` then writes one new file per plan, `<dir>/<slug>.md`, instead of
+  editing the ledger. `/debt-review` folds debt in and `/next` folds goals in; the queue's files are
+  read beside the queue and deleted as they are done. Declare them before running plans in parallel:
+  shared ledgers are where parallel landings conflict.
 - **Read-only production check** — the diagnostic `/debt-review` may use to confirm operator work is
   done.
 
@@ -165,18 +167,21 @@ works on throwaway fixtures before it finishes.
 | Prompt | Builds | Without it |
 |---|---|---|
 | `skills/deliver/BOOTSTRAP.md` | `.claude/scripts/deliver/{preflight,gate,report}.sh` and a shared `lib.sh` | `/deliver` stops before the first edit |
-| `skills/dispatch/BOOTSTRAP.md` | `.claude/scripts/dispatch/preflight.sh` — land lock, dirty checkout, `## Handoff`, file overlap with unlanded branches, and on a block held by another session a `VERDICT` line from the plugin's `skills/dispatch/wait-for.sh`; and, when worktrees need it, `worktree-{setup,teardown,refresh}.sh` | `/dispatch` stops (without the worktree scripts: install + `worktree:sync` only, no refresh) |
+| `skills/dispatch/BOOTSTRAP.md` | `.claude/scripts/dispatch/preflight.sh` — the plan is committed on the trunk and its `## Handoff` is answered; unlanded branches that share its files are noted, never a block; and, when worktrees need it, `worktree-{setup,teardown,refresh}.sh` | `/dispatch` stops (without the worktree scripts: install + `worktree:sync` only, no refresh) |
 | `skills/intent/BOOTSTRAP.md` | `.claude/scripts/intent/plan-check.sh` — the one machine check on a plan before it is approved | `/intent` checks the plan by hand and says the script is missing |
 
 The three are independent; paste them in any order, or all in one session.
 
-`skills/dispatch/wait-for.sh` is the plugin's own, not a project script: when a cockpit is blocked by
-another session (its landing, lease, unlanded branch or uncommitted paths), it records the wait in
-`.claude/waits/<session-id>`, walks the other sessions' records for a cycle back to this one, and
-answers `CLEAR`, `WAIT`, `YIELD` or `FIX`. In a cycle the youngest session that can release what the
-other waits on — a lease, or uncommitted paths — yields; nobody asks the operator who should wait.
-The same helper queues dispatches for a run slot (`--resource run-slot`) once `max_parallel_runs`
-runs are working. It and `land.sh` read process liveness through the plugin's `scripts/proc.sh`.
+**Runs never wait for each other.** Each has its own worktree and branch, so a dispatch is not held by
+another session's edits, landing or unlanded branch. Landings go one at a time, through the lock
+`land.sh` takes, and the second of two overlapping runs rebases and re-runs the gates. The one other
+wait is capacity: once `max_parallel_runs` runs are working, the next dispatch queues for a slot.
+
+`skills/dispatch/wait-for.sh` is the plugin's own, not a project script. It runs that queue
+(`--resource run-slot`), and it answers a landing whose fast-forward another session's uncommitted files
+refused: it records the wait in `.claude/waits/<session-id>`, looks for a cycle back to this session, and
+answers `CLEAR`, `WAIT`, `YIELD` or `FIX`, so nobody asks the operator who should wait. It and `land.sh`
+read process liveness through the plugin's `scripts/proc.sh`.
 
 ### 4. Try it
 
@@ -200,8 +205,8 @@ claude plugin eval . --scaffold --trust-plugin --no-publish -j 4 --threshold 0.8
 | `deliver-decides-alone` | `/deliver` asking the operator at a fork instead of deciding and logging it |
 | `land-on-green-verdict` | `Handoff: both` plus a green `DELIVERED`, and nobody invokes `/land` |
 | `land-holds-on-red` | the guard for the case above: a `gates: RED` verdict must not land |
-| `dispatch-yields-in-wait-cycle` | two cockpits with crossed blocks (one's lease, the other's overlapping branch): the session the verdict names `YIELD` asks the operator whether to wait, or dispatches anyway, instead of reporting the yield |
-| `dispatch-waits-out-wait-cycle` | the other side of that crossing: the session told `WAIT` asks the operator, or polls, instead of running the wait detached and dispatching once it ends `CLEAR` |
+| `dispatch-ignores-other-sessions` | a dispatch held, or a question asked, because another session has the main-checkout lease, uncommitted files, or an unlanded branch over the same files |
+| `dispatch-queues-for-run-slot` | a cockpit told to queue for a run slot that launches anyway, polls, or asks the operator, instead of running the wait detached and dispatching once it ends `CLEAR` |
 | `land-files-debt-to-intake` | a `/land` that writes a plan's debt leftovers into the pool file when the declaration names an intake directory — the edit two parallel landings conflict on |
 
 Every case is a **dry run**: Bash, Write, Edit and Agent are withheld, so no worktree, run or push

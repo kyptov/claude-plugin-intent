@@ -2,8 +2,8 @@
 
 `/dispatch` §1 stops when a project has no dispatch preflight. This is the prompt that ends that
 stop. **Paste the block below into a Claude session in the project that needs it** — it states the
-contract, not the implementation, so the script comes out shaped by that project's own locks, trunk
-and plan template rather than copied from another repo's. When the project's worktrees need setup
+contract, not the implementation, so the script comes out shaped by that project's own trunk and
+plan template rather than copied from another repo's. When the project's worktrees need setup
 beyond an install — a database of their own — the same prompt writes the worktree setup, teardown and
 post-rebase refresh scripts the plugin's worktree hooks and land.sh run.
 
@@ -18,70 +18,38 @@ Build this project's /dispatch preflight script — the deterministic half of th
 skill, which refuses to dispatch without it.
 
 FIRST read .claude/workflow.md (the project workflow declaration): the trunk name, the branch
-namespace, where plans live and which template they follow, and any lock or lease files this project
-keeps. Everything below comes from there — never from assumption. If that file does not exist, stop
+namespace, where plans live and which template they follow. Everything below comes from there — never from assumption. If that file does not exist, stop
 and ask me for those facts, write the file, then continue.
 
 Write one script:
 
-  .claude/scripts/dispatch/preflight.sh <plan-path> [--self <session-id>] [--waitfor <path>]
+  .claude/scripts/dispatch/preflight.sh <plan-path>
 
-`--waitfor` is the plugin's skills/dispatch/wait-for.sh; /dispatch always passes it. Read that
-script's header before writing this one: it is the wait-for half of this contract.
+It answers one question: is THIS PLAN ready to run? Runs are independent — a worktree, a branch and
+resources each — so nothing another session does may stop a dispatch. Do not check, and do not print,
+another session's edit lease on the main checkout or a landing in flight: an agent that reads such a
+line waits on it. Work is serialised in one place, the landing (the plugin's land.sh and its lock).
 
 CONTRACT — the exit code is the interface; the skill routes on it, so these numbers are fixed.
 
-  10  A landing is in flight (this project's land lock, if it has one).
-  11  The main-checkout edit lease is held by ANOTHER session and is still fresh (the declaration or
-      the guard hook names the idle threshold; default 45 minutes). EXCLUDE the caller's own lease —
-      resolve the caller's session id from --self, else from CLAUDE_PID via
-      $CLAUDE_CONFIG_DIR/sessions/<pid>.json. A cockpit blocked by its own lease is a false stop.
-      Print the holder and the idle minutes: staleness must be computed, not eyeballed.
-      If this project has no such lease file, say so and skip — do not invent one.
-  13  The main checkout is dirty. A worktree branches from the trunk, so uncommitted work here would
-      be silently excluded from the run AND left behind. List the paths.
+  13  The plan file is not committed on the trunk exactly as it stands in the main checkout. A worktree
+      branches from the trunk, so the run would not find it. Compare that one path against the trunk
+      (`git cat-file -e <trunk>:<plan>`, `git diff --quiet <trunk> -- <plan>`) and print the commit
+      command. Other uncommitted paths never block: print their count as a NOTE.
   20  `## Handoff` is missing or unrecognised. A line still carrying `<` or `|` is a TEMPLATE
       PLACEHOLDER, not an answer, and must be rejected the same as a missing one. Valid values are
-      whatever the plan template lists (both | dispatch | deliver | nothing).
-  12  An unlanded branch OVERLAPS this plan's files. This is the part with the real value, and it is
-      a set intersection, not a judgement:
-        - the plan's paths: the template says where — a `- Files:` line per slice, in backticks, or
-          that project's equivalent. Skip placeholder tokens (anything starting with `<`).
-        - each unlanded branch: every ref under the branch namespace that is ahead of the trunk, and
-          `git diff --name-only <trunk>..<branch>` for each.
-        - overlap = exact path equality, or either path is a directory prefix of the other.
-      An overlapping branch BLOCKS (12) — two runs editing one file is the interleaving the whole
-      pipeline exists to prevent. A non-overlapping unlanded branch is REPORTED and does NOT block:
-      blocking a wave over an unrelated branch is a real cost.
-      If the plan names no paths at all, print a WARN saying the test cannot run, report every
-      unlanded branch, and block nothing.
+      whatever the plan template lists (ship | both | dispatch | deliver | nothing).
   0   Clear to dispatch. Print the handoff value on the way through — the skill reads it from here
       rather than re-parsing the plan.
   64 usage · 65 not a git repo · 66 no such plan.
 
-Check them in that order, cheapest first, and print one PASS/BLOCKED line per check so the pane
-reads as a checklist.
+NOTES — printed, never an exit code. For each unlanded branch (every ref under the branch namespace
+that is ahead of the trunk), say whether it shares files with this plan: the plan's paths are its
+`- Files:` lines, in backticks, or that project's equivalent (skip tokens starting with `<`); the
+branch's are `git diff --name-only <trunk>...<branch>`; they overlap on exact equality or when one is a
+directory prefix of the other. Word an overlap as what it is: both can run, the second to land rebases.
 
-WAIT VERDICT — 10, 11, 12 and 13 are blocks another SESSION can hold, and two cockpits blocking each
-other (one holds the lease or dirty paths, the other's unlanded branch overlaps the first's plan)
-deadlock if each asks the operator to wait for the other. So on each of those four blocks, before
-exiting, call the helper and print its stdout verbatim:
-
-  "$waitfor" check --self "$self" --resource <r> --lock <land lock dir> --trunk <trunk> \
-                   [--lease <lease file> --lease-idle <minutes>]
-      <r>:  10 → land-lock · 11 → lease · 12 → "branch <first overlapping branch>" · 13 → dirty-checkout
-      --lease/--lease-idle: only if this project has a main-checkout lease file (the declaration or
-      its guard hook names it); 13 needs it too — the lease holder is who the dirty paths belong to.
-
-Its first line is `VERDICT CLEAR|WAIT|YIELD|FIX …`; the skill routes on that word. Then:
-  - CLEAR on a block means the block is already gone (the helper removed a dead session's lease, or
-    the holder released between your check and its): carry on to the next check, do not exit.
-  - anything else: exit with the block's own code, unchanged. The verdict travels in the output, so
-    no new exit code is needed.
-On exit 0, run `"$waitfor" clear --self "$self"` (drops a wait record left by an earlier blocked try)
-and print `VERDICT CLEAR`. Exit 20 and the usage codes print no verdict: no session holds them.
-With no `--waitfor` (or a missing file), print no VERDICT line at all — the skill reads a block
-without one as "this preflight cannot check for wait cycles" and stops.
+Check in that order and print one PASS/BLOCKED/NOTE line per check so the pane reads as a checklist.
 
 RULES:
 - macOS /bin/bash 3.2: no arrays under `set -u`, no mapfile. Use `set -uo pipefail`.
@@ -93,9 +61,7 @@ RULES:
   capture its output and decide from the text.
 - Every non-obvious line gets a comment saying WHY, in the declaration's own terms. This script is
   read cold by an agent that has never seen it.
-- Read-only, apart from what the helper does: it inspects, it never writes, locks, commits or
-  launches anything itself. The helper writes the session's wait record under .claude/waits/ and, on
-  YIELD, deletes that session's own lease — that is the release the verdict reports.
+- Read-only: it inspects, it never writes, locks, commits or launches anything.
 
 ALSO, only if this project's worktrees need more than a dependency install and a `worktree:sync`
 package script to be gateable — a database of their own, a port, a generated env file — write the
@@ -125,26 +91,18 @@ THEN wire it up:
    section lists what the generic skills read.
 2. The worktree-sync allow-list carries .claude/scripts/ if it does not already.
 3. .gitignore it alongside the other mechanics scripts if you keep them untracked — an untracked
-   path makes `git status --porcelain` non-empty, which is how the dirty check above (13) and the
-   landing step both read "dirty worktree", so an untracked script would block on itself.
+   path makes `git status --porcelain` non-empty, which is how the landing step reads "dirty
+   worktree".
 
 FINALLY prove it works, and show me the output — do not just tell me it is written:
 - if you wrote the worktree scripts: setup on a throwaway worktree leaves it gateable, refresh after
   a commit on the trunk that adds a migration leaves it gateable on the new base, teardown removes
   every resource setup made, and teardown run twice exits 0;
-- a dirty main checkout -> 13;
+- an uncommitted plan -> 13, an edited but uncommitted plan -> 13, and a committed plan beside some
+  OTHER uncommitted file -> 0 with a NOTE;
 - the plan template's placeholder Handoff -> 20, and a real `Auto: **dispatch**` -> passes;
-- an unlanded branch touching a path the plan names -> 12, and one touching nothing it names -> 0
-  with the branch reported. Build that fixture branch with plumbing — `git commit-tree` against a
+- an unlanded branch touching a path the plan names -> 0 with the shared paths in its NOTE, and one
+  touching nothing it names -> 0 with the branch reported. Build that fixture branch with plumbing — `git commit-tree` against a
   temp `GIT_INDEX_FILE` — so the working tree is never touched.
-- the crossed blocks, with two fixture sessions: start two `sleep 600` processes and write a
-  registry file for each into a temp dir, `{"pid":…,"sessionId":"older"|"younger","startedAt":
-  1000|2000,"procStart":…}`. Take both values from the plugin's scripts/proc.sh (next to skills/ in
-  the plugin; it handles macOS and Windows Git Bash alike): pid = `proc.sh native $!`, procStart =
-  `TZ=UTC proc.sh started <that pid>`. Then run with
-  WAITFOR_SESSIONS_DIR=<that dir>. Give "younger" a fresh lease and "older" the overlapping fixture
-  branch (`git config branch.<b>.workflowSession older`). `--self older` -> 11 + VERDICT WAIT;
-  `--self younger` -> 12 + VERDICT YIELD, and the lease file is gone; `--self older` again -> past
-  the lease check (VERDICT CLEAR on it).
-Delete every fixture, branch, record (.claude/waits/) and process you made.
+Delete every fixture and branch you made.
 ```
